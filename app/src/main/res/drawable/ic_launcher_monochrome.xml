@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VORTEX TV monochrome silhouette centered inside the 66dp adaptive icon safe zone -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="66dp"
+        android:height="66dp"
+        android:drawable="@drawable/ic_logo_mono"
+        android:gravity="center" />
+</layer-list>

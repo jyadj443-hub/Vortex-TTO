@@ -1,0 +1,456 @@
+package com.ipvio.stream
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+
+// Colors come from the design state (Look.kt): when the theme is switched the whole app changes immediately.
+val Bg: Color get() = Look.bg
+val Surf: Color get() = Look.surf
+val Surf2: Color get() = Look.surf2
+val Accent1: Color get() = Look.accent1
+val Accent2: Color get() = Look.accent2
+/** Text color on Accent1 surfaces (dark for bright VORTEX accents such as gold/orange). */
+val OnAccent: Color get() = Look.onAccent
+/** Silver metadata text (contrast ≥ 6:1 on all surfaces, readable even on glass over images). */
+val Muted = Color(0xFFA8AEC0)
+
+/**
+ * Color tokens (VORTEX TV). White & silver text levels apply across themes; surfaces derive from the chosen design (Look).
+ * Contrast on VORTEX dark background #080A12 (WCAG): TextHi 19:1, TextMid 13:1, TextLow/Muted 8.6:1; on the lightest surface always ≥ 6:1.
+ * Focus: buttons white with dark text, cards white frame (T-113: no shadow).
+ */
+object Tok {
+    val TextHi = Color(0xFFFFFFFF)
+    val TextMid = Color(0xFFD5DAE6)
+    val TextLow = Color(0xFFA8AEC0)
+    /** Card/row at rest, marked row */
+    val Card: Color get() = lerp(Look.surf, Color.White, 0.03f)
+    val CardFocus: Color get() = lerp(Look.surf2, Color.White, 0.08f)
+    /** Glass over images (bars, pills), strong for cards with a lot of text */
+    val Glass: Color get() = Look.bg.copy(alpha = 0.8f)
+    val GlassStrong: Color get() = Look.bg.copy(alpha = 0.94f)
+    val Line = Color(0x26FFFFFF)
+    /** Shadow for raised (selected) cards */
+    val Lift = Color(0xE6000000)
+}
+
+/**
+ * Design system: central measures and colors. New UIs use only these values. The rules are in docs/DESIGN.md.
+ *
+ * Focus (remote control), the same everywhere (T-113):
+ *  - Buttons, pills, tabs, popup rows: white surface, dark text ([ButtonColors]).
+ *  - Cards and posters: white frame [PictureFocusBorder], no shadow ([focusGlow] draws nothing any more).
+ *  - Input fields: white ring with a small gap around the field.
+ *  - Scale at most [ThemeMath.FOCUS_SCALE_MAX], [ThemeMath.FOCUS_MS] ms, no overshoot.
+ *  - List and settings rows: still a lighter surface ([RowFocus]); moved to white in a later step.
+ */
+object DS {
+    // Spacing (dp)
+    val SpaceXs = 4.dp
+    /** Side margin of the content (TV-safe area). */
+    val PageX = 48.dp
+    /** Top/bottom margin: at least 27 dp (Android TV guideline against overscan). */
+    val PageY = 28.dp
+    /** Width of the sidebar (always with texts as in the design: 230 of 1658 design pixels). */
+    /** Space of the collapsed sidebar (round 14: icons only, expands over the content when entered). */
+    val SidebarW: Dp get() = if (SidebarPrefs.labels) SidebarOpenW else SidebarCollapsedW
+    /** Collapsed sidebar (icons only). */
+    val SidebarCollapsedW: Dp get() = dpx(92)
+    /** Width of the expanded sidebar. */
+    val SidebarOpenW: Dp get() = dpx(250)
+
+    // Corners
+    val RadiusXs = 8.dp
+    val RadiusS = 12.dp
+    val RadiusM = 16.dp
+    val RadiusL = 20.dp
+    val RadiusXl = 24.dp
+    /** T-113 radius scale (docs/DESIGN.md 2.3): posters, live tiles, popups, notices. */
+    val RadiusCard = 6.dp
+    /** T-113: input fields, sidebar items. */
+    val RadiusField = 12.dp
+    /** T-113: dialogs, toggle and select rows. */
+    val RadiusPanel = 22.dp
+    /** T-113: badges (LIVE, 4K, rating, list). */
+    val RadiusBadge = 6.dp
+    /** T-140: height of a list button. */
+    val ButtonHeight = 52.dp
+    /** T-113: buttons, tabs, filter pills (percent of the height, i.e. fully round ends). */
+    const val RadiusPillPercent = 50
+
+    // Border
+    val Border = 2.dp
+    val FocusBorder = 3.dp
+    /** T-113: white frame of a focused picture (poster, live tile). */
+    val PictureFocusBorder = 4.dp
+    /** T-113: hairline around glass buttons and badges at rest. */
+    val Line = 1.dp
+    /** T-113: white ring of a focused input field and the gap between field and ring. */
+    val FieldRing = 2.dp
+    val FieldRingGap = 3.dp
+    /** T-113: progress hairline at the bottom edge of a picture (no track). */
+    val ProgressHeight = 3.dp
+
+    // Font sizes
+    val TextCaption = 12.sp
+    val TextSmall = 14.sp
+    val TextBody = 16.sp
+    val TextLead = 18.sp
+    /** T-140: small text (meta, hints) at the DESIGN.md size 15 sp, and the section heading size 26 sp. */
+    val TextHint = 15.sp
+    val TextSection = 26.sp
+
+    /** T-147 step 1: colours of one Home quick tile (gradient top and bottom, icon), aligned with the VORTEX palette. */
+    class TileTone(val top: Color, val bottom: Color, val icon: Color)
+    /** Home quick tile "Live TV". */
+    val TileLive = TileTone(Color(0xFF5C2805), Color(0xFF230E03), Color(0xFFFF6A00))
+    /** Home quick tile "Filme". */
+    val TileMovies = TileTone(Color(0xFF072B66), Color(0xFF051330), Color(0xFF006BFF))
+    /** Home quick tile "Serien". */
+    val TileSeries = TileTone(Color(0xFF573E05), Color(0xFF211703), Color(0xFFFFB800))
+    /** Home quick tile "Favoriten". */
+    val TileFavorites = TileTone(Color(0xFF5A0B12), Color(0xFF260508), Color(0xFFE31825))
+    /** Home quick tile "Meine Liste" (English label in the UI: My list). */
+    val TileMyList = TileTone(Color(0xFF1A263D), Color(0xFF0B111E), Color(0xFFD5DAE6))
+
+    /** T-140: smallest touch target on tablet and phone (48 dp). Not applied on TV, the focus ring marks the target there. */
+    val TouchMin = SizeClassLogic.TOUCH_MIN_DP.dp
+
+    // Layers above the background (white with opacity)
+    val Overlay1 = Color(0x14FFFFFF)
+    val Overlay2 = Color(0x22FFFFFF)
+    val Overlay3 = Color(0x33FFFFFF)
+    val Overlay4 = Color(0x40FFFFFF)
+    val Hairline = Color(0x1AFFFFFF)
+    val Scrim = Color(0xAA000000)
+
+    // Text and signal colors
+    val TextSoft = Color(0xFFDCE0EB)
+    val Danger = Color(0xFFE31825)
+    val Gold = Color(0xFFFFB800)
+    /** T-125 (DESIGN.md 2.1): status colour error (VORTEX Red secondary detail). */
+    val Error = Color(0xFFE31825)
+    /** T-125 (DESIGN.md 2.1): status colour warning (VORTEX Orange). */
+    val Warning = Color(0xFFFF6A00)
+    /** Secondary blue detail (VORTEX Blue #006BFF). */
+    val InfoBlue = Color(0xFF006BFF)
+    /** T-118: success colour (e.g. a chosen episode). */
+    val Success = Color(0xFF22C55E)
+    /** T-118: faint success surface (chosen row). */
+    val SuccessSoft = Color(0x1F22C55E)
+    /** Signal colour of the LIVE badge (VORTEX Red secondary detail). */
+    val LiveRed = Color(0xFFE31825)
+    /** Line around glass buttons at rest (white 25 %). */
+    val GlassLine = Color(0x40FFFFFF)
+    /** T-115: brand colour of the IMDb score mark (third party, same in every theme). */
+    val ImdbYellow = Color(0xFFF5C518)
+    /** T-115: brand colour of the Rotten Tomatoes score icon. */
+    val TomatoRed = Color(0xFFFA320A)
+    /** T-115: faint gold surface (hidden block in the home edit mode). */
+    val GoldSoft = Color(0x22FFB800)
+
+    // VORTEX TV official brand palette constants
+    val BrandBg = Color(0xFF080A12)
+    val BrandGold = Color(0xFFFFB800)
+    val BrandOrange = Color(0xFFFF6A00)
+    /** Brand color strictly for the small authentic WhatsApp glyph inside the support button. */
+    val BrandWhatsapp = Color(0xFF25D366)
+
+    // Focus for buttons
+    val FocusFill = Color.White
+    val FocusInk = Color(0xFF080A12)
+}
+
+/** Surface of a row with focus (derived from the theme, fits every background). */
+val RowFocus: Color get() = lerp(Look.surf, Color.White, 0.08f)
+
+/** Colors of a button: focused white with dark ink, otherwise glass with a hairline ([line]). */
+class ButtonColors(val bg: Color, val text: Color, val line: Color = Color.Transparent)
+
+/**
+ * T-113 (docs/DESIGN.md 4.1): primary and secondary buttons look the same at rest (glass plus a 1 dp line); only the
+ * white focus marks the selection. Before: the primary button was tinted with the accent. [primary] stays for callers.
+ */
+@Suppress("UNUSED_PARAMETER")
+fun buttonColors(focused: Boolean, primary: Boolean): ButtonColors =
+    if (focused) ButtonColors(DS.FocusFill, DS.FocusInk, DS.FocusFill) else ButtonColors(DS.Overlay3, Color.White, DS.GlassLine)
+
+/**
+ * T-140: the device class this screen is drawn for (TV, tablet, phone), see [SizeClassLogic]. Read from the device and the
+ * smallest screen width, which does not change when the device is rotated. Nothing uses it yet; screens adopt it one by one.
+ */
+@Composable
+fun currentSizeClass(): SizeClass {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val sw = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp
+    return remember(sw) { SizeClassLogic.of(MobilePrefs.isMobile(ctx), sw) }
+}
+
+/** T-113: the animation of every focus change (scale, colour): [ThemeMath.FOCUS_MS] ms, ease out, no overshoot. */
+fun <T> focusTween(): androidx.compose.animation.core.TweenSpec<T> =
+    tween(ThemeMath.FOCUS_MS, easing = androidx.compose.animation.core.LinearOutSlowInEasing)
+
+/**
+ * Former shadow around focused cards. T-113 (docs/DESIGN.md section 3): no shadow and no glow on focus any more, the
+ * white frame alone marks the card. Kept as a no-op so the callers stay unchanged.
+ */
+@Suppress("UNUSED_PARAMETER")
+fun Modifier.focusGlow(focused: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier = this
+
+@Composable
+fun FocusButton(text: String, modifier: Modifier = Modifier, primary: Boolean = false, compact: Boolean = false, onClick: () -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    val s by animateFloatAsState(if (f) focusScale(1.07f) else 1f, focusTween(), label = "btn")
+    val shape = RoundedCornerShape(DS.RadiusPillPercent)
+    val c = buttonColors(f, primary)
+    Box(
+        modifier
+            .graphicsLayer { scaleX = s; scaleY = s }
+            .clip(shape)
+            .background(c.bg)
+            .border(DS.Line, c.line, shape)
+            .onFocusChanged { f = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = if (compact) 9.dp else 14.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = c.text, fontSize = if (compact) 16.sp else DS.TextLead, fontWeight = FontWeight.SemiBold) }
+}
+
+/**
+ * T-140: list button, the maintainer's pick "D" from the button drafts: a dark row (the same white overlay as a field), the
+ * label on the left, a chevron on the right, the same height everywhere. [primary] marks the main action of a screen with the
+ * accent colour at rest (text in [OnAccent]). Focus is white with dark ink for every button, primary or not, so there is one
+ * focus language (critique F1, F2). Buttons are pills (maintainer decision, 7 Dec 2026). [chevron] = false puts the label on
+ * the left without an arrow (for switches and small actions); [center] centres the label (buttons that stand side by side).
+ */
+@Composable
+fun ListButton(
+    text: String, modifier: Modifier = Modifier, primary: Boolean = false, chevron: Boolean = true,
+    center: Boolean = false, onClick: () -> Unit
+) {
+    var f by remember { mutableStateOf(false) }
+    val sc by animateFloatAsState(if (f) focusScale(1.04f) else 1f, focusTween(), label = "listBtn")
+    val shape = RoundedCornerShape(DS.RadiusPillPercent)
+    val fill = if (f) DS.FocusFill else if (primary) Accent1 else DS.Overlay1
+    val ink = if (f) DS.FocusInk else if (primary) OnAccent else Color.White
+    androidx.compose.foundation.layout.Row(
+        modifier.graphicsLayer { scaleX = sc; scaleY = sc }
+            .clip(shape).background(fill)
+            .onFocusChanged { f = it.isFocused }
+            .clickable(onClick = onClick)
+            .heightIn(min = DS.ButtonHeight)
+            .padding(horizontal = if (center) 12.dp else 22.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (center) androidx.compose.foundation.layout.Arrangement.Center else androidx.compose.foundation.layout.Arrangement.SpaceBetween
+    ) {
+        Text(text, color = ink, fontSize = DS.TextLead, fontWeight = FontWeight.SemiBold,
+            modifier = if (center) Modifier else Modifier.weight(1f))
+        if (chevron && !center) AppIcon(AIcon.Right, ink, size = 18.dp)
+    }
+}
+
+/**
+ * Text field for remote-control use: focus only highlights the field, OK (or a tap) starts editing and opens the
+ * keyboard. While editing, Up/Down leave the field; Done closes the keyboard and returns to the highlighted state.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+fun Field(
+    value: String, onChange: (String) -> Unit, hint: String,
+    modifier: Modifier = Modifier, inner: Modifier = Modifier, password: Boolean = false,
+    /** Digits only (number keyboard), e.g. "go to episode". */
+    number: Boolean = false,
+    /** "Done" on the on-screen keyboard. */
+    onDone: (() -> Unit)? = null,
+    /** Start in edit mode right away (keyboard opens without pressing OK first). */
+    autoOpen: Boolean = false,
+    /** Height of the field (default 62 dp; the search screen uses a smaller one, #101). */
+    height: Dp = 62.dp,
+    /** T-140: small control at the right end inside the field (e.g. the eye of a password); it has its own focus. */
+    trailing: (@Composable () -> Unit)? = null
+) {
+    var f by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(autoOpen) }
+    var hadFocus by remember { mutableStateOf(false) }
+    var returnToBox by remember { mutableStateOf(false) }
+    val boxReq = remember { FocusRequester() }
+    val textReq = remember { FocusRequester() }
+    val fm = LocalFocusManager.current
+    val kb = LocalSoftwareKeyboardController.current
+    LaunchedEffect(editing) {
+        if (editing) {
+            runCatching { textReq.requestFocus() }
+            kb?.show()
+        } else if (returnToBox) {
+            returnToBox = false
+            runCatching { boxReq.requestFocus() }
+        }
+    }
+    // T-113 (docs/DESIGN.md 4.1): line only at rest; on focus a white ring with a small gap, drawn outside the field so
+    // the layout does not move. Before: surface, 16 dp, frame in the highlight colour.
+    val shape = RoundedCornerShape(DS.RadiusField)
+    Box(
+        modifier
+            .fillMaxWidth().height(height)
+            .fieldRing(f)
+            .clip(shape).background(DS.Overlay1)
+            .border(DS.Line, if (f) Color.White else DS.GlassLine, shape)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        // Focus target while not editing; OK / tap starts editing
+        Box(
+            inner.fillMaxSize()
+                .focusRequester(boxReq)
+                .onFocusChanged { f = it.isFocused || it.hasFocus }
+                .clickable { editing = true }
+        )
+        BasicTextField(
+            value = value, onValueChange = onChange, singleLine = true, enabled = editing,
+            textStyle = TextStyle(color = Color.White, fontSize = 20.sp),
+            cursorBrush = SolidColor(Accent2),
+            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done)
+                else KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                onDone?.invoke()
+                kb?.hide()
+                returnToBox = true
+                editing = false
+            }),
+            modifier = Modifier.fillMaxWidth().padding(end = if (trailing != null) 48.dp else 0.dp)
+                .focusRequester(textReq)
+                .onFocusChanged {
+                    if (it.isFocused) { hadFocus = true; f = true }
+                    else if (hadFocus) { hadFocus = false; if (editing) editing = false }
+                }
+                .onPreviewKeyEvent { e ->
+                    val up = e.key == Key.DirectionUp
+                    if (e.type == KeyEventType.KeyDown && (up || e.key == Key.DirectionDown)) {
+                        kb?.hide()
+                        fm.moveFocus(if (up) FocusDirection.Up else FocusDirection.Down)
+                        true
+                    } else false
+                }
+        )
+        if (value.isEmpty()) Text(hint, color = Muted, fontSize = 20.sp)
+        if (trailing != null) Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
+    }
+}
+
+/** T-113: white ring with a gap around a focused input field, drawn outside the bounds (no layout change). */
+private fun Modifier.fieldRing(focused: Boolean): Modifier = focusRing(focused, DS.RadiusField)
+
+/** White ring with a small gap, drawn outside the element so the layout does not move (DESIGN.md 3). */
+internal fun Modifier.focusRing(focused: Boolean, radius: Dp): Modifier = drawWithContent {
+    drawContent()
+    if (!focused) return@drawWithContent
+    val w = DS.FieldRing.toPx()
+    val out = DS.FieldRingGap.toPx() + w / 2f
+    drawRoundRect(
+        Color.White, topLeft = androidx.compose.ui.geometry.Offset(-out, -out),
+        size = androidx.compose.ui.geometry.Size(size.width + 2 * out, size.height + 2 * out),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius.toPx() + out),
+        style = Stroke(w)
+    )
+}
+
+/** Plain loading circle (replaces the one from material3). */
+@Composable
+fun Spinner(color: Color, modifier: Modifier = Modifier) {
+    val t = rememberInfiniteTransition(label = "spin")
+    val a by t.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "spinA")
+    Canvas(modifier.rotate(if (Look.motion > 0) a else 0f)) {
+        val w = size.minDimension * 0.09f
+        val tl = androidx.compose.ui.geometry.Offset(w / 2, w / 2)
+        val sz = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
+        drawArc(color.copy(alpha = 0.18f), 0f, 360f, false, tl, sz, style = Stroke(w))
+        drawArc(color, -90f, 100f, false, tl, sz, style = Stroke(w, cap = StrokeCap.Round))
+    }
+}
+
+/** Placeholder color that pulses gently (loading skeleton instead of a spinner). Calm with "Motion: off". */
+@Composable
+fun shimmerColor(): Color {
+    val t = rememberInfiniteTransition(label = "sk")
+    val a by t.animateFloat(0.05f, 0.12f, infiniteRepeatable(tween(900), androidx.compose.animation.core.RepeatMode.Reverse), label = "ska")
+    return Color.White.copy(alpha = if (Look.motion > 0) a else 0.08f)
+}
+
+/** Gray placeholder in the shape of the later content. */
+@Composable
+fun SkeletonBox(modifier: Modifier, color: Color = shimmerColor(), shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(DS.RadiusXs)) {
+    Box(modifier.clip(shape).background(color))
+}
+
+/**
+ * Message under the buttons of a settings page (issue 11). The settings page only scrolls to the focused button, so a text
+ * below it stayed outside the screen on TV ("nothing happens"): every new message scrolls itself into view.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun StatusLine(text: String?, color: Color = Accent2, fontSize: TextUnit = 16.sp, modifier: Modifier = Modifier) {
+    if (text.isNullOrBlank()) return
+    val req = remember { BringIntoViewRequester() }
+    LaunchedEffect(text) { runCatching { req.bringIntoView() } }
+    Text(text, color = color, fontSize = fontSize, fontWeight = FontWeight.SemiBold, modifier = modifier.bringIntoViewRequester(req))
+}
