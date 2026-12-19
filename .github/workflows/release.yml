@@ -1,0 +1,86 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 'What is new (one point per line, shown in the update dialog)'
+        required: false
+        default: 'Improvements and fixes'
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Read version
+        id: version
+        run: |
+          chmod +x gradlew
+          VN=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
+          VC=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts | head -1)
+          if [ -z "$VN" ] || [ -z "$VC" ]; then echo "::error::Could not read the version"; exit 1; fi
+          if gh release view "v$VN" >/dev/null 2>&1; then
+            echo "::error::Release v$VN already exists. Raise versionName and versionCode in app/build.gradle.kts."
+            exit 1
+          fi
+          echo "name=$VN" >> "$GITHUB_OUTPUT"
+          echo "code=$VC" >> "$GITHUB_OUTPUT"
+      - name: Write signing configuration
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Signing secrets are missing. Refusing to publish an unsigned release."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > vortex-release.jks
+          printf 'storeFile=vortex-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+      - name: Build signed release APK
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Verify signature
+        env:
+          CERT_SHA256: ${{ vars.CERT_SHA256 }}
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "::error::$APK not found"; exit 1; }
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
+          DIGEST=$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'certificate SHA-256 digest' | awk -F': ' '{print $NF}' | tr -d ' ')
+          echo "Certificate SHA-256: $DIGEST"
+          if [ -n "$CERT_SHA256" ] && [ "$DIGEST" != "$CERT_SHA256" ]; then
+            echo "::error::Signing certificate differs from the saved one. Installed apps could not update. Nothing is published."
+            exit 1
+          fi
+      - name: Create VORTEX-TV.apk and update.json
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk VORTEX-TV.apk
+          SHA=$(sha256sum VORTEX-TV.apk | cut -d' ' -f1)
+          printf '{\n  "versionCode": %s,\n  "versionName": "%s",\n  "apk": "VORTEX-TV.apk",\n  "sha256": "%s",\n  "minSupportedCode": 0,\n  "mandatory": false\n}\n' "${{ steps.version.outputs.code }}" "${{ steps.version.outputs.name }}" "$SHA" > update.json
+          NOTE=$(printf '%s\n' "$NOTES" | awk 'NF' | head -4 | paste -sd'|' | sed 's/|/ · /g')
+          jq --arg n "$NOTE" '. + {notes: ($n | .[0:300])}' update.json > update.tmp && mv update.tmp update.json
+          cat update.json
+      - name: Publish GitHub release
+        run: |
+          gh release create "v${{ steps.version.outputs.name }}" VORTEX-TV.apk update.json \
+            --target "$GITHUB_SHA" \
+            --title "VORTEX TV ${{ steps.version.outputs.name }}" \
+            --notes "$NOTES"
