@@ -30,12 +30,12 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.ipvio.stream"
+        applicationId = "com.vortex.tv"
         minSdk = 24
         targetSdk = 37
         // Raise both for every release; the GitHub release tag must match versionName (e.g. tag "v1.1").
-        versionCode = 22
-        versionName = "1.5.6"
+        versionCode = 23
+        versionName = "1.5.7"
         // Name under the icon; the debug build overrides it (see buildTypes)
         manifestPlaceholders["appLabel"] = "VORTEX TV"
 
